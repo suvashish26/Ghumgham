@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "types": ["@cloudflare/workers-types"],
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": [
+    "worker/**/*.ts",
+    "shared/**/*.ts",
+    "server/ai/**/*.ts",
+    "server/maps/**/*.ts",
+    "server/db/storeTypes.ts"
+  ]
+}
