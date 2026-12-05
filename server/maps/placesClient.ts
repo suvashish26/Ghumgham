@@ -1,10 +1,12 @@
 import type {
   CacheDecision,
+  GroundingInfo,
   PlaceRecord,
   PriceLevel,
 } from '../../shared/types.js';
-import type { ApiKeysConfig, DataStore } from '../db/storeTypes.js';
+import { DEFAULT_API_KEYS, type ApiKeysConfig, type DataStore } from '../db/storeTypes.js';
 import { evaluatePlaceFreshness, normalizeQueryKey } from './cachePolicy.js';
+import { discoverGroundedVenues } from './groundedPlacesClient.js';
 import { detectNeighborhoodFromText, KATHMANDU_NEIGHBORHOODS } from './kathmandu.js';
 import { SEED_KATHMANDU_PLACES } from './seedPlaces.js';
 
@@ -200,16 +202,18 @@ export interface PlacesSearchResult {
   cacheDecision: CacheDecision;
   apiCallsMade: number;
   note: string;
+  grounding?: GroundingInfo;
 }
 
 export class PlacesService {
   constructor(
     private store: DataStore,
-    private keys: Pick<ApiKeysConfig, 'googleMapsApiKey'> = { googleMapsApiKey: '' },
+    private keys: ApiKeysConfig = DEFAULT_API_KEYS,
   ) {}
 
   async searchPlaces(opts: PlacesSearchOptions): Promise<PlacesSearchResult> {
     const googleMapsApiKey = this.keys.googleMapsApiKey;
+    const hasGrounding = Boolean(this.keys.geminiApiKey);
     const limit = opts.limit ?? 8;
     const queryKey = normalizeQueryKey({
       query: opts.query,
@@ -217,9 +221,9 @@ export class PlacesService {
       category: opts.category,
     });
 
-    // 1. Check query + place cache when Google API key is configured
+    // 1. Check query + place cache when any live provider is configured
     const cachedQuery = await this.store.getQueryCache(queryKey);
-    if (cachedQuery && googleMapsApiKey) {
+    if (cachedQuery && (googleMapsApiKey || hasGrounding)) {
       const maybePlaces = await Promise.all(
         cachedQuery.placeIds.map((id) => this.store.getCachedPlace(id)),
       );
@@ -238,7 +242,7 @@ export class PlacesService {
             anyNeedsMetadata = true;
             break;
           }
-          if (check.needsHoursRefresh) {
+          if (check.needsHoursRefresh && googleMapsApiKey) {
             const updated = await this.refreshPlaceHours(place, googleMapsApiKey);
             apiCallsMade += 1;
             anyRefreshedHours = true;
@@ -314,7 +318,27 @@ export class PlacesService {
           }
         }
       } catch {
-        // Fall through cleanly to local seed / cached places
+        // Fall through cleanly to grounding / local seed / cached places
+      }
+    }
+
+    // 2b. Free live path: Gemini Google Search grounding + free geocoding
+    if (hasGrounding) {
+      const grounded = await discoverGroundedVenues(this.store, this.keys, opts);
+      if (grounded.places.length > 0) {
+        await this.store.upsertPlaces(grounded.places);
+        await this.store.saveQueryCache(
+          queryKey,
+          grounded.places.map((p) => p.id),
+        );
+        const filtered = this.filterPreservingOrder(grounded.places, opts).slice(0, limit);
+        return {
+          places: filtered,
+          cacheDecision: 'GROUNDED',
+          apiCallsMade: grounded.apiCallsMade,
+          note: grounded.note,
+          grounding: grounded.grounding,
+        };
       }
     }
 
@@ -329,8 +353,10 @@ export class PlacesService {
       cacheDecision: 'LOCAL_SEED',
       apiCallsMade: 0,
       note: googleMapsApiKey
-        ? 'Google Places returned no direct matches; served from curated Kathmandu Valley dataset.'
-        : 'Google Maps API key not configured; served from local Kathmandu Valley dataset.',
+        ? 'Places/grounding returned no direct matches; served from curated Kathmandu Valley dataset.'
+        : hasGrounding
+          ? 'Grounded search returned no matches; served from curated Kathmandu Valley dataset.'
+          : 'No live provider configured; served from local Kathmandu Valley dataset.',
     };
   }
 
@@ -384,6 +410,22 @@ export class PlacesService {
         return true;
       })
       .sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0));
+  }
+
+  private filterPreservingOrder(places: PlaceRecord[], opts: PlacesSearchOptions): PlaceRecord[] {
+    return places.filter((p) => {
+      if (opts.openOnly && p.openNow === false) return false;
+      if (opts.maxBudgetNpr && p.estimatedCostNpr > opts.maxBudgetNpr * 1.15) return false;
+      if (opts.requireParking && !/parking|lot|bay|compound/i.test(p.parking)) return false;
+      if (
+        opts.requireGarden &&
+        !/garden|courtyard|lawn/i.test(p.seating) &&
+        !p.categories.includes('garden')
+      ) {
+        return false;
+      }
+      return true;
+    });
   }
 
   private rankAndFilterSeed(places: PlaceRecord[], opts: PlacesSearchOptions): PlaceRecord[] {

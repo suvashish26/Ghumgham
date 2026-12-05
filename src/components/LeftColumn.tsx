@@ -718,6 +718,54 @@ export function LeftColumn({
                     </div>
                   )}
                   {m.content}
+                  {m.role === 'assistant' &&
+                    m.grounding &&
+                    m.grounding.sources.length > 0 && (
+                      <div
+                        style={{
+                          marginTop: 8,
+                          borderTop: '1px solid var(--border-hairline)',
+                          paddingTop: 6,
+                        }}
+                      >
+                        <div
+                          style={{
+                            fontSize: 10.5,
+                            fontWeight: 600,
+                            color: 'var(--ink-secondary)',
+                            marginBottom: 4,
+                          }}
+                        >
+                          Sources · Map data © OpenStreetMap contributors
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                          {m.grounding.sources.slice(0, 5).map((s) => (
+                            <a
+                              key={s.uri}
+                              href={s.uri}
+                              target="_blank"
+                              rel="noreferrer"
+                              style={{
+                                fontSize: 11.5,
+                                color: 'var(--accent)',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                              }}
+                            >
+                              <ExternalLink size={10} />
+                              {s.title}
+                            </a>
+                          ))}
+                        </div>
+                        {m.grounding.renderedContent && (
+                          <div
+                            style={{ marginTop: 6 }}
+                            dangerouslySetInnerHTML={{ __html: m.grounding.renderedContent }}
+                          />
+                        )}
+                      </div>
+                    )}
                 </div>
               ))}
               {isSending && (

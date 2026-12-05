@@ -49,9 +49,17 @@ export function SettingsModal({
           </button>
         </div>
 
-        <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
-          Keys stay on the local Express proxy and are never bundled into the browser.
-        </div>
+          <div style={{ fontSize: 13, color: 'var(--ink-secondary)' }}>
+            Keys stay on the server proxy and are never bundled into the browser. Live mode:{' '}
+            <strong>
+              {config.liveMode === 'places'
+                ? 'Google Places'
+                : config.liveMode === 'grounding'
+                  ? 'Free grounding + OSM'
+                  : 'Curated dataset'}
+            </strong>
+            .
+          </div>
 
         <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
           <div>
@@ -69,15 +77,20 @@ export function SettingsModal({
 
           <div>
             <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--ink-secondary)' }}>
-              Google Places API (New) key ({config.hasGoogleMapsKey ? 'configured' : 'not set'})
+              Google Places API (New) key — optional override (
+              {config.hasGoogleMapsKey ? 'configured' : 'not set'})
             </label>
             <input
               type="password"
               className="light-input"
-              placeholder={config.hasGoogleMapsKey ? 'Enter new key to replace' : 'AIza...'}
+              placeholder={config.hasGoogleMapsKey ? 'Enter new key to replace' : 'Leave blank for free mode'}
               value={mapsKey}
               onChange={(e) => setMapsKey(e.target.value)}
             />
+            <div style={{ fontSize: 11, color: 'var(--ink-secondary)', marginTop: 4 }}>
+              Leave blank to use free Gemini Google Search grounding + Nominatim geocoding + OSRM
+              routing (OpenStreetMap).
+            </div>
           </div>
 
           <div>

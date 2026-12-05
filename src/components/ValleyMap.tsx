@@ -123,6 +123,23 @@ export function ValleyMap({
 
   const polylinePoints = useMemo(() => {
     if (!plan || plan.stops.length < 2) return '';
+    const roadPoints: string[] = [];
+    const pushPoint = (lat: number, lng: number) => {
+      const pt = project(lat, lng);
+      roadPoints.push(`${pt.x.toFixed(1)},${pt.y.toFixed(1)}`);
+    };
+    let prevPlace = plan.stops[0]?.place;
+    for (const stop of plan.stops) {
+      const geometry = stop.legFromPrev?.geometry;
+      if (geometry && geometry.length > 0) {
+        for (const [lat, lng] of geometry) pushPoint(lat, lng);
+      } else if (prevPlace && prevPlace !== stop.place) {
+        pushPoint(prevPlace.lat, prevPlace.lng);
+        pushPoint(stop.place.lat, stop.place.lng);
+      }
+      prevPlace = stop.place;
+    }
+    if (roadPoints.length >= 2) return roadPoints.join(' ');
     return plan.stops
       .map((s) => {
         const pt = project(s.place.lat, s.place.lng);
@@ -429,6 +446,31 @@ export function ValleyMap({
           Open in Google Maps
           <ExternalLink size={12} />
         </a>
+      </div>
+
+      <div
+        style={{
+          position: 'absolute',
+          right: 14,
+          bottom: 16,
+          zIndex: 12,
+          fontSize: 10.5,
+          color: '#6B7280',
+          background: 'rgba(255,255,255,0.88)',
+          padding: '3px 9px',
+          borderRadius: 9999,
+        }}
+      >
+        Route data ©{' '}
+        <a
+          href="https://www.openstreetmap.org/copyright"
+          target="_blank"
+          rel="noreferrer"
+          style={{ color: '#6B7280', textDecoration: 'underline' }}
+        >
+          OpenStreetMap
+        </a>{' '}
+        contributors · OSRM
       </div>
     </div>
   );

@@ -12,7 +12,13 @@ import type {
 } from '../../shared/types.js';
 import { DEFAULT_SYSTEM_PROMPTS } from '../ai/systemPrompts.js';
 import { initializeSchema } from './schema.js';
-import { DEFAULT_PREFERENCES, DEFAULT_SKILLS, type DataStore } from './storeTypes.js';
+import {
+  DEFAULT_PREFERENCES,
+  DEFAULT_SKILLS,
+  type DataStore,
+  type GeocodeCacheEntry,
+  type RouteCacheEntry,
+} from './storeTypes.js';
 
 export class GhumGhamStore implements DataStore {
   private db: DatabaseSync;
@@ -135,6 +141,103 @@ export class GhumGhamStore implements DataStore {
 
   clearPlacesCache(): void {
     this.db.exec('DELETE FROM places_cache; DELETE FROM query_cache;');
+  }
+
+  // --- Geocode & Route Cache ---
+  getGeocodeCache(queryKey: string): GeocodeCacheEntry | null {
+    const row = this.db
+      .prepare(
+        'SELECT query_key, lat, lng, display_name, provider, fetched_at FROM geocode_cache WHERE query_key = ?',
+      )
+      .get(queryKey) as
+      | {
+          query_key: string;
+          lat: number;
+          lng: number;
+          display_name: string;
+          provider: string;
+          fetched_at: number;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      queryKey: row.query_key,
+      lat: row.lat,
+      lng: row.lng,
+      displayName: row.display_name,
+      provider: row.provider,
+      fetchedAt: row.fetched_at,
+    };
+  }
+
+  saveGeocodeCache(entry: GeocodeCacheEntry): void {
+    this.db
+      .prepare(
+        `INSERT INTO geocode_cache (query_key, lat, lng, display_name, provider, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(query_key) DO UPDATE SET
+           lat = excluded.lat,
+           lng = excluded.lng,
+           display_name = excluded.display_name,
+           provider = excluded.provider,
+           fetched_at = excluded.fetched_at`,
+      )
+      .run(
+        entry.queryKey,
+        entry.lat,
+        entry.lng,
+        entry.displayName,
+        entry.provider,
+        entry.fetchedAt,
+      );
+  }
+
+  getRouteCache(routeKey: string): RouteCacheEntry | null {
+    const row = this.db
+      .prepare(
+        'SELECT route_key, mode, distance_meters, duration_seconds, geometry_json, fetched_at FROM route_cache WHERE route_key = ?',
+      )
+      .get(routeKey) as
+      | {
+          route_key: string;
+          mode: string;
+          distance_meters: number;
+          duration_seconds: number;
+          geometry_json: string;
+          fetched_at: number;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      routeKey: row.route_key,
+      mode: row.mode,
+      distanceMeters: row.distance_meters,
+      durationSeconds: row.duration_seconds,
+      geometryJson: row.geometry_json,
+      fetchedAt: row.fetched_at,
+    };
+  }
+
+  saveRouteCache(entry: RouteCacheEntry): void {
+    this.db
+      .prepare(
+        `INSERT INTO route_cache (route_key, mode, distance_meters, duration_seconds, geometry_json, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(route_key) DO UPDATE SET
+           mode = excluded.mode,
+           distance_meters = excluded.distance_meters,
+           duration_seconds = excluded.duration_seconds,
+           geometry_json = excluded.geometry_json,
+           fetched_at = excluded.fetched_at`,
+      )
+      .run(
+        entry.routeKey,
+        entry.mode,
+        entry.distanceMeters,
+        entry.durationSeconds,
+        entry.geometryJson,
+        entry.fetchedAt,
+      );
   }
 
   // --- Custom Skills ---

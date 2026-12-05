@@ -17,6 +17,11 @@ import { PlacesService } from '../maps/placesClient.js';
 
 function buildConfigStatus(store: GhumGhamStore): AppConfigStatus {
   const cfg = getConfig();
+  const liveMode: AppConfigStatus['liveMode'] = cfg.googleMapsApiKey
+    ? 'places'
+    : cfg.geminiApiKey
+      ? 'grounding'
+      : 'local';
   return {
     hasGeminiKey: Boolean(cfg.geminiApiKey),
     hasGoogleMapsKey: Boolean(cfg.googleMapsApiKey),
@@ -24,6 +29,7 @@ function buildConfigStatus(store: GhumGhamStore): AppConfigStatus {
     placesCacheCount: store.getPlacesCacheCount(),
     hoursTtlHours: 3,
     metadataTtlDays: 7,
+    liveMode,
   };
 }
 
@@ -74,6 +80,7 @@ export function createApiRouter(store: GhumGhamStore): Router {
         spots: result.spots,
         trace: result.trace,
         mode: result.mode,
+        grounding: result.grounding,
         createdAt: Date.now() + 1,
       };
       store.saveChatMessage(assistantMsg);

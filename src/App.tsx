@@ -23,6 +23,7 @@ const DEFAULT_CONFIG: AppConfigStatus = {
   placesCacheCount: 0,
   hoursTtlHours: 3,
   metadataTtlDays: 7,
+  liveMode: 'local',
 };
 
 export function App() {
@@ -111,6 +112,7 @@ export function App() {
         spots: res.spots,
         trace: res.trace,
         mode: res.mode,
+        grounding: res.grounding,
         createdAt: Date.now(),
       };
 
@@ -271,7 +273,11 @@ export function App() {
               />
               {config.hasGeminiKey ? `Gemini (${config.geminiModel})` : 'Local Planner'}
               {' · '}
-              {config.hasGoogleMapsKey ? 'Live Places API' : 'Curated Valley'}
+              {config.liveMode === 'places'
+                ? 'Live Places API'
+                : config.liveMode === 'grounding'
+                  ? 'Grounded Search + OSM'
+                  : 'Curated Valley'}
             </span>
 
             <span className="overlay-pill-white">

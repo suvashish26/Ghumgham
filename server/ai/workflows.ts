@@ -1,6 +1,6 @@
 import type { ChatApiResponse, CustomSkill, PlaceRecord } from '../../shared/types.js';
-import type { ApiKeysConfig, DataStore } from '../db/storeTypes.js';
-import { detectNeighborhoodFromText } from '../maps/kathmandu.js';
+import { DEFAULT_API_KEYS, type ApiKeysConfig, type DataStore } from '../db/storeTypes.js';
+import { detectNeighborhoodFromText, kathmanduNow } from '../maps/kathmandu.js';
 import { ToolsRunner } from './tools.js';
 
 export interface ParsedCommand {
@@ -69,7 +69,7 @@ export async function runLocalWorkflow(
   store: DataStore,
   overrideNeighborhood?: string,
   overrideBudgetNpr?: number,
-  keys: Pick<ApiKeysConfig, 'googleMapsApiKey'> = { googleMapsApiKey: '' },
+  keys: ApiKeysConfig = DEFAULT_API_KEYS,
 ): Promise<ChatApiResponse> {
   const runner = new ToolsRunner(store, keys);
   const parsed = await parseCommandInput(message, store);
@@ -131,6 +131,7 @@ export async function runLocalWorkflow(
       mode: 'local_planner',
       spots,
       trace: runner.trace,
+      grounding: runner.lastGrounding,
     };
   }
 
@@ -162,6 +163,7 @@ export async function runLocalWorkflow(
       mode: 'local_planner',
       spots,
       trace: runner.trace,
+      grounding: runner.lastGrounding,
     };
   }
 
@@ -174,7 +176,7 @@ export async function runLocalWorkflow(
     const ids = runner.lastSpots.slice(0, 3).map((s) => s.id);
     await runner.executeTool('check_route_order', {
       placeIds: ids,
-      hour24: new Date().getHours(),
+      hour24: kathmanduNow().hour24,
     });
     const plan = runner.lastPlan;
     return {
@@ -186,6 +188,7 @@ export async function runLocalWorkflow(
       plan,
       spots: runner.lastSpots,
       trace: runner.trace,
+      grounding: runner.lastGrounding,
     };
   }
 

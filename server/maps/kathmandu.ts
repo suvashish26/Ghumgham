@@ -7,6 +7,34 @@ export interface NeighborhoodAnchor {
   trafficCharacter: string;
 }
 
+export const VALLEY_BOUNDS = {
+  minLat: 27.664,
+  maxLat: 27.743,
+  minLng: 85.285,
+  maxLng: 85.372,
+};
+
+export function isWithinValley(lat: number, lng: number): boolean {
+  return (
+    lat >= VALLEY_BOUNDS.minLat &&
+    lat <= VALLEY_BOUNDS.maxLat &&
+    lng >= VALLEY_BOUNDS.minLng &&
+    lng <= VALLEY_BOUNDS.maxLng
+  );
+}
+
+export function kathmanduNow(): { hour24: number; minute: number } {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kathmandu',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(new Date());
+  const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
+  const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+  return { hour24: hour % 24, minute };
+}
+
 export const KATHMANDU_NEIGHBORHOODS: NeighborhoodAnchor[] = [
   {
     name: 'Jhamsikhel',
@@ -95,7 +123,7 @@ export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: numb
 }
 
 export function isRushHour(hour24: number): boolean {
-  return (hour24 >= 9 && hour24 <= 11) || (hour24 >= 16 && hour24 <= 19);
+  return hour24 >= 7 && hour24 <= 19;
 }
 
 function crossesRiver(a: PlaceRecord, b: PlaceRecord): boolean {
@@ -115,7 +143,7 @@ export function estimateCommuteLeg(
 ): RouteLeg {
   const straightKm = haversineKm(from.lat, from.lng, to.lat, to.lng);
   const roadKm = Math.max(0.2, Number((straightKm * 1.38).toFixed(2)));
-  const hour24 = options.hour24 ?? new Date().getHours();
+  const hour24 = options.hour24 ?? kathmanduNow().hour24;
   const mode = options.transportMode ?? 'scooter';
   const peak = isRushHour(hour24);
   const river = crossesRiver(from, to);
@@ -237,5 +265,31 @@ export function optimizeStopSequence(
     ordered.push(current);
   }
 
-  return ordered;
+  const tourCost = (list: PlaceRecord[]): number => {
+    let cost = 0;
+    for (let i = 1; i < list.length; i++) {
+      cost += haversineKm(list[i - 1].lat, list[i - 1].lng, list[i].lat, list[i].lng);
+      if (crossesRiver(list[i - 1], list[i])) cost += 1.5;
+    }
+    return cost;
+  };
+
+  let improved = ordered;
+  let bestCost = tourCost(improved);
+  for (let i = 1; i < improved.length - 1; i++) {
+    for (let j = i + 1; j < improved.length; j++) {
+      const candidate = [
+        ...improved.slice(0, i),
+        ...improved.slice(i, j + 1).reverse(),
+        ...improved.slice(j + 1),
+      ];
+      const cost = tourCost(candidate);
+      if (cost + 1e-9 < bestCost) {
+        improved = candidate;
+        bestCost = cost;
+      }
+    }
+  }
+
+  return improved;
 }

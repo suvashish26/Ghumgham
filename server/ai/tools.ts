@@ -1,24 +1,27 @@
 import { Type, type FunctionDeclaration } from '@google/genai';
 import type {
   BackupOption,
+  GroundingInfo,
   ItineraryStop,
   OutingPlan,
   PlaceRecord,
+  RouteLeg,
   ToolTraceEntry,
 } from '../../shared/types.js';
-import type { ApiKeysConfig, DataStore } from '../db/storeTypes.js';
+import { DEFAULT_API_KEYS, type ApiKeysConfig, type DataStore } from '../db/storeTypes.js';
 import {
   buildMultiStopRouteUrl,
-  estimateCommuteLeg,
+  kathmanduNow,
   optimizeStopSequence,
 } from '../maps/kathmandu.js';
+import { estimateCommuteLegAsync, planCommuteLegsAsync } from '../maps/osrm.js';
 import { PlacesService, toCompactPlaceJson } from '../maps/placesClient.js';
 
 export const GEMINI_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'find_spots',
     description:
-      'Search and rank Kathmandu Valley venues (live Google Places API with 3h hours / 7d metadata SQLite cache). Returns compact venue JSON.',
+      'Search and rank Kathmandu Valley venues (Gemini Google Search grounding + free Nominatim geocoding, with optional Google Places override and 3h/7d SQLite cache). Returns compact venue JSON.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -62,7 +65,7 @@ export const GEMINI_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'plan_outing_route',
     description:
-      'Build a geographically sequenced 3-4 stop Kathmandu outing itinerary from selected place IDs, calculating realistic Valley commute legs, total NPR budget, backup options, and Google Maps route links.',
+      'Build a geographically sequenced 3-4 stop Kathmandu outing itinerary from selected place IDs, calculating real OSRM road commute legs with traffic multipliers, total NPR budget, backup options, and navigation links.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -88,7 +91,7 @@ export const GEMINI_FUNCTION_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'check_route_order',
     description:
-      'Evaluate travel order between specific Kathmandu venues, estimate realistic Valley commute windows, flag rush-hour bottlenecks, and generate Google Maps navigation links.',
+      'Evaluate travel order between specific Kathmandu venues, estimate free OSRM road commute windows with peak traffic multipliers, flag rush-hour bottlenecks, and generate navigation links.',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -145,8 +148,8 @@ function formatTimeWindow(startHour: number, startMin: number, durationMin: numb
 
 function parseStartTime(label?: string): { hour24: number; minute: number } {
   if (!label) {
-    const now = new Date();
-    return { hour24: now.getHours(), minute: now.getMinutes() < 30 ? 30 : 0 };
+    const now = kathmanduNow();
+    return { hour24: now.hour24, minute: now.minute < 30 ? 30 : 0 };
   }
   const match = label.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
   if (!match) return { hour24: 17, minute: 0 };
@@ -163,11 +166,12 @@ export class ToolsRunner {
   public trace: ToolTraceEntry[] = [];
   public lastPlan?: OutingPlan;
   public lastSpots: PlaceRecord[] = [];
+  public lastGrounding?: GroundingInfo;
   private poolById = new Map<string, PlaceRecord>();
 
   constructor(
     private store: DataStore,
-    private keys: Pick<ApiKeysConfig, 'googleMapsApiKey'> = { googleMapsApiKey: '' },
+    private keys: ApiKeysConfig = DEFAULT_API_KEYS,
   ) {
     this.placesService = new PlacesService(store, keys);
   }
@@ -196,6 +200,7 @@ export class ToolsRunner {
       });
       this.rememberPlaces(searchRes.places);
       this.lastSpots = searchRes.places;
+      this.lastGrounding = searchRes.grounding;
       decision = searchRes.cacheDecision;
       result = {
         cacheNote: searchRes.note,
@@ -205,31 +210,65 @@ export class ToolsRunner {
     } else if (name === 'plan_outing_route') {
       const rawIds = Array.isArray(args.placeIds) ? args.placeIds.map(String) : [];
       const resolved = await this.resolvePlaceIds(rawIds, args.startNeighborhood ? String(args.startNeighborhood) : undefined);
+      this.rememberPlaces(resolved);
       const prefs = await this.store.getPreferences();
       const startNeighborhood = args.startNeighborhood
         ? String(args.startNeighborhood)
         : prefs.homeNeighborhood;
-      const ordered = optimizeStopSequence(resolved, startNeighborhood);
+      let ordered = optimizeStopSequence(resolved, startNeighborhood);
       const { hour24, minute } = parseStartTime(
         args.startTimeLabel ? String(args.startTimeLabel) : undefined,
       );
 
+      const computeSequentialLegs = async (list: PlaceRecord[]) => {
+        let curHour = hour24;
+        let curMin = minute;
+        const legs: RouteLeg[] = [];
+        let totalMinutes = 0;
+        for (let i = 1; i < list.length; i++) {
+          const leg = await estimateCommuteLegAsync(this.store, list[i - 1], list[i], {
+            hour24: curHour,
+            minute: curMin,
+            transportMode: prefs.transportMode,
+          });
+          legs.push(leg);
+          totalMinutes += leg.estimatedMinutes;
+          const total = curHour * 60 + curMin + leg.estimatedMinutes;
+          curHour = Math.floor(total / 60) % 24;
+          curMin = total % 60;
+        }
+        return { legs, totalMinutes };
+      };
+
+      let sequential = await computeSequentialLegs(ordered);
+      if (sequential.totalMinutes > 45 && ordered.length >= 3) {
+        let bestOrder = ordered;
+        let best = sequential;
+        for (let i = 1; i < ordered.length - 1; i++) {
+          const candidate = [...ordered];
+          [candidate[i], candidate[i + 1]] = [candidate[i + 1], candidate[i]];
+          const attempt = await computeSequentialLegs(candidate);
+          if (attempt.totalMinutes < best.totalMinutes) {
+            best = attempt;
+            bestOrder = candidate;
+          }
+        }
+        ordered = bestOrder;
+        sequential = best;
+      }
+
+      const legsByDestination = new Map<number, (typeof sequential.legs)[number]>();
+      sequential.legs.forEach((leg, idx) => legsByDestination.set(idx + 1, leg));
+      const totalCommuteMinutes = sequential.totalMinutes;
+
       let curHour = hour24;
       let curMin = minute;
-      let totalCommuteMinutes = 0;
       const stops: ItineraryStop[] = [];
 
       for (let i = 0; i < ordered.length; i++) {
         const place = ordered[i];
-        const prev = i > 0 ? ordered[i - 1] : undefined;
-        const leg = prev
-          ? estimateCommuteLeg(prev, place, {
-              hour24: curHour,
-              transportMode: prefs.transportMode,
-            })
-          : undefined;
+        const leg = i > 0 ? legsByDestination.get(i) : undefined;
         if (leg) {
-          totalCommuteMinutes += leg.estimatedMinutes;
           const total = curHour * 60 + curMin + leg.estimatedMinutes;
           curHour = Math.floor(total / 60) % 24;
           curMin = total % 60;
@@ -309,28 +348,24 @@ export class ToolsRunner {
       const rawIds = Array.isArray(args.placeIds) ? args.placeIds.map(String) : [];
       const resolved = await this.resolvePlaceIds(rawIds);
       const prefs = await this.store.getPreferences();
-      const hour24 = typeof args.hour24 === 'number' ? args.hour24 : new Date().getHours();
+      const hour24 = typeof args.hour24 === 'number' ? args.hour24 : kathmanduNow().hour24;
       const optimized = optimizeStopSequence(resolved, prefs.homeNeighborhood);
 
-      const legs = [];
-      let totalMinutes = 0;
-      let totalKm = 0;
-      for (let i = 1; i < optimized.length; i++) {
-        const leg = estimateCommuteLeg(optimized[i - 1], optimized[i], {
-          hour24,
-          transportMode: prefs.transportMode,
-        });
-        totalMinutes += leg.estimatedMinutes;
-        totalKm += leg.distanceKm;
-        legs.push({
-          from: leg.fromName,
-          to: leg.toName,
-          km: leg.distanceKm,
-          min: leg.estimatedMinutes,
-          note: leg.trafficNote,
-          url: leg.mapsDirectionsUrl,
-        });
-      }
+      const commute = await planCommuteLegsAsync(this.store, optimized, {
+        hour24,
+        transportMode: prefs.transportMode,
+      });
+      const totalMinutes = commute.totalMinutes;
+      const totalKm = commute.totalKm;
+      const legs = commute.legs.map((leg) => ({
+        from: leg.fromName,
+        to: leg.toName,
+        km: leg.distanceKm,
+        min: leg.estimatedMinutes,
+        note: leg.trafficNote,
+        url: leg.mapsDirectionsUrl,
+        provider: leg.provider,
+      }));
 
       const fullRouteUrl = buildMultiStopRouteUrl(
         optimized,
@@ -345,13 +380,7 @@ export class ToolsRunner {
           role: idx === 0 ? 'Origin' : idx === optimized.length - 1 ? 'Destination' : 'Waypoint',
           place,
           whyThisSpot: place.parking,
-          legFromPrev:
-            idx > 0
-              ? estimateCommuteLeg(optimized[idx - 1], place, {
-                  hour24,
-                  transportMode: prefs.transportMode,
-                })
-              : undefined,
+          legFromPrev: idx > 0 ? commute.legs[idx - 1] : undefined,
         }));
         this.lastPlan = {
           id: `route-${Date.now()}`,
@@ -430,12 +459,23 @@ export class ToolsRunner {
 
   private async buildBackups(chosen: PlaceRecord[], area: string): Promise<BackupOption[]> {
     const chosenIds = new Set(chosen.map((c) => c.id));
-    const pool = await this.placesService.searchPlaces({
-      query: 'indoor garden cafe',
-      neighborhood: area,
-      limit: 8,
-    });
-    const candidates = pool.places.filter((p) => !chosenIds.has(p.id));
+    const inArea = (p: PlaceRecord) =>
+      !area || p.neighborhood.toLowerCase() === area.toLowerCase();
+
+    let candidates = Array.from(this.poolById.values())
+      .filter((p) => !chosenIds.has(p.id))
+      .sort((a, b) => Number(inArea(b)) - Number(inArea(a)));
+    if (candidates.length < 2) {
+      const pool = await this.placesService.searchPlaces({
+        query: 'indoor garden cafe',
+        neighborhood: area,
+        limit: 8,
+      });
+      this.rememberPlaces(pool.places);
+      candidates = pool.places
+        .filter((p) => !chosenIds.has(p.id))
+        .sort((a, b) => Number(inArea(b)) - Number(inArea(a)));
+    }
     const indoor = candidates.find((p) => /indoor/i.test(p.seating));
     const outdoor = candidates.find((p) => /garden|courtyard|rooftop/i.test(p.seating));
 

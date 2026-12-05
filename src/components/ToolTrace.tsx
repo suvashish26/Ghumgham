@@ -14,6 +14,8 @@ function decisionLabel(decision: CacheDecision): string {
       return 'Hours refreshed (>3h)';
     case 'LIVE_FETCH':
       return 'Live Google Places';
+    case 'GROUNDED':
+      return 'Grounded live search';
     case 'LOCAL_SEED':
       return 'Valley dataset';
     case 'COMPUTED':

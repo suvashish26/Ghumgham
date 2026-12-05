@@ -132,6 +132,7 @@ export async function runChatOrchestrator(
       plan: runner.lastPlan,
       spots: runner.lastSpots,
       trace: runner.trace,
+      grounding: runner.lastGrounding,
     };
   } catch (err) {
     const fallback = await runLocalWorkflow(

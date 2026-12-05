@@ -14,6 +14,8 @@ import {
   DEFAULT_SKILLS,
   type ApiKeysConfig,
   type DataStore,
+  type GeocodeCacheEntry,
+  type RouteCacheEntry,
 } from '../server/db/storeTypes.js';
 
 export class D1GhumGhamStore implements DataStore {
@@ -153,6 +155,103 @@ export class D1GhumGhamStore implements DataStore {
       this.db.prepare('DELETE FROM places_cache'),
       this.db.prepare('DELETE FROM query_cache'),
     ]);
+  }
+
+  // --- Geocode & Route Cache ---
+  async getGeocodeCache(queryKey: string): Promise<GeocodeCacheEntry | null> {
+    const row = await this.db
+      .prepare(
+        'SELECT query_key, lat, lng, display_name, provider, fetched_at FROM geocode_cache WHERE query_key = ?',
+      )
+      .bind(queryKey)
+      .first<{
+        query_key: string;
+        lat: number;
+        lng: number;
+        display_name: string;
+        provider: string;
+        fetched_at: number;
+      }>();
+    if (!row) return null;
+    return {
+      queryKey: row.query_key,
+      lat: row.lat,
+      lng: row.lng,
+      displayName: row.display_name,
+      provider: row.provider,
+      fetchedAt: row.fetched_at,
+    };
+  }
+
+  async saveGeocodeCache(entry: GeocodeCacheEntry): Promise<void> {
+    await this.db
+      .prepare(
+        `INSERT INTO geocode_cache (query_key, lat, lng, display_name, provider, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(query_key) DO UPDATE SET
+           lat = excluded.lat,
+           lng = excluded.lng,
+           display_name = excluded.display_name,
+           provider = excluded.provider,
+           fetched_at = excluded.fetched_at`,
+      )
+      .bind(
+        entry.queryKey,
+        entry.lat,
+        entry.lng,
+        entry.displayName,
+        entry.provider,
+        entry.fetchedAt,
+      )
+      .run();
+  }
+
+  async getRouteCache(routeKey: string): Promise<RouteCacheEntry | null> {
+    const row = await this.db
+      .prepare(
+        'SELECT route_key, mode, distance_meters, duration_seconds, geometry_json, fetched_at FROM route_cache WHERE route_key = ?',
+      )
+      .bind(routeKey)
+      .first<{
+        route_key: string;
+        mode: string;
+        distance_meters: number;
+        duration_seconds: number;
+        geometry_json: string;
+        fetched_at: number;
+      }>();
+    if (!row) return null;
+    return {
+      routeKey: row.route_key,
+      mode: row.mode,
+      distanceMeters: row.distance_meters,
+      durationSeconds: row.duration_seconds,
+      geometryJson: row.geometry_json,
+      fetchedAt: row.fetched_at,
+    };
+  }
+
+  async saveRouteCache(entry: RouteCacheEntry): Promise<void> {
+    await this.db
+      .prepare(
+        `INSERT INTO route_cache (route_key, mode, distance_meters, duration_seconds, geometry_json, fetched_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(route_key) DO UPDATE SET
+           mode = excluded.mode,
+           distance_meters = excluded.distance_meters,
+           duration_seconds = excluded.duration_seconds,
+           geometry_json = excluded.geometry_json,
+           fetched_at = excluded.fetched_at`,
+      )
+      .bind(
+        entry.routeKey,
+        entry.mode,
+        entry.distanceMeters,
+        entry.durationSeconds,
+        entry.geometryJson,
+        entry.fetchedAt,
+      )
+      .run();
   }
 
   // --- Custom Skills ---

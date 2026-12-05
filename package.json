@@ -8,6 +8,7 @@
     "dev:server": "tsx watch server/index.ts",
     "dev:client": "vite",
     "build": "vite build && tsc -p tsconfig.server.json",
+    "build:client": "vite build",
     "start": "NODE_ENV=production node dist-server/server/index.js",
     "test": "tsx --test tests/core.test.ts",
     "cf:dev": "vite build && wrangler d1 migrations apply ghumgham-db --local && wrangler dev",

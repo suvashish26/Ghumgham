@@ -8,6 +8,8 @@ export interface RuntimeConfig {
   geminiApiKey: string;
   googleMapsApiKey: string;
   geminiModel: string;
+  nominatimUserAgent: string;
+  osrmBaseUrl: string;
   port: number;
   dataDir: string;
 }
@@ -39,6 +41,8 @@ export function getConfig(): RuntimeConfig {
     geminiApiKey: persisted.geminiApiKey ?? process.env.GEMINI_API_KEY ?? '',
     googleMapsApiKey: persisted.googleMapsApiKey ?? process.env.GOOGLE_MAPS_API_KEY ?? '',
     geminiModel: persisted.geminiModel || process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    nominatimUserAgent: process.env.NOMINATIM_USER_AGENT || '',
+    osrmBaseUrl: process.env.OSRM_BASE_URL || 'https://routing.openstreetmap.de',
     port: Number(process.env.PORT || 3001),
     dataDir: DATA_DIR,
   };

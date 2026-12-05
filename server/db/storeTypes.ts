@@ -16,6 +16,30 @@ export interface ApiKeysConfig {
   geminiModel: string;
 }
 
+export const DEFAULT_API_KEYS: ApiKeysConfig = {
+  geminiApiKey: '',
+  googleMapsApiKey: '',
+  geminiModel: 'gemini-2.5-flash',
+};
+
+export interface GeocodeCacheEntry {
+  queryKey: string;
+  lat: number;
+  lng: number;
+  displayName: string;
+  provider: string;
+  fetchedAt: number;
+}
+
+export interface RouteCacheEntry {
+  routeKey: string;
+  mode: string;
+  distanceMeters: number;
+  durationSeconds: number;
+  geometryJson: string;
+  fetchedAt: number;
+}
+
 export const DEFAULT_PREFERENCES: UserPreferences = {
   homeNeighborhood: 'Jhamsikhel',
   defaultBudgetNpr: 1500,
@@ -97,6 +121,11 @@ export interface DataStore {
   saveQueryCache(queryKey: string, placeIds: string[], fetchedAt?: number): MaybePromise<void>;
   getPlacesCacheCount(): MaybePromise<number>;
   clearPlacesCache(): MaybePromise<void>;
+
+  getGeocodeCache(queryKey: string): MaybePromise<GeocodeCacheEntry | null>;
+  saveGeocodeCache(entry: GeocodeCacheEntry): MaybePromise<void>;
+  getRouteCache(routeKey: string): MaybePromise<RouteCacheEntry | null>;
+  saveRouteCache(entry: RouteCacheEntry): MaybePromise<void>;
 
   listSkills(): MaybePromise<CustomSkill[]>;
   getSkillBySlug(slug: string): MaybePromise<CustomSkill | null>;

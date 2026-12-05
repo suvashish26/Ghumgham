@@ -10,8 +10,20 @@ export type CacheDecision =
   | 'HIT'
   | 'REFRESH_HOURS'
   | 'LIVE_FETCH'
+  | 'GROUNDED'
   | 'LOCAL_SEED'
   | 'COMPUTED';
+
+export interface GroundingSource {
+  title: string;
+  uri: string;
+}
+
+export interface GroundingInfo {
+  sources: GroundingSource[];
+  searchQueries: string[];
+  renderedContent?: string;
+}
 
 export interface PlaceRecord {
   id: string;
@@ -33,10 +45,12 @@ export interface PlaceRecord {
   seating: string;
   localTip: string;
   googleMapsUri: string;
-  source: 'google_live' | 'sqlite_cache' | 'local_seed';
+  source: 'google_live' | 'gemini_grounded' | 'sqlite_cache' | 'local_seed';
   hoursFetchedAt: number;
   metadataFetchedAt: number;
   cacheStatus?: CacheDecision;
+  geocodeProvider?: 'nominatim' | 'seed' | 'centroid' | 'places';
+  groundingSourceUrl?: string;
 }
 
 export interface RouteLeg {
@@ -48,6 +62,9 @@ export interface RouteLeg {
   estimatedMinutes: number;
   trafficNote: string;
   mapsDirectionsUrl: string;
+  provider?: 'osrm' | 'haversine';
+  trafficMultiplier?: number;
+  geometry?: Array<[number, number]>;
 }
 
 export interface ItineraryStop {
@@ -101,6 +118,7 @@ export interface ChatMessage {
   spots?: PlaceRecord[];
   trace?: ToolTraceEntry[];
   mode?: 'gemini_live' | 'local_planner';
+  grounding?: GroundingInfo;
   createdAt: number;
 }
 
@@ -142,6 +160,8 @@ export interface FavoriteSpot {
   savedAt: number;
 }
 
+export type LiveMode = 'places' | 'grounding' | 'local';
+
 export interface AppConfigStatus {
   hasGeminiKey: boolean;
   hasGoogleMapsKey: boolean;
@@ -149,6 +169,7 @@ export interface AppConfigStatus {
   placesCacheCount: number;
   hoursTtlHours: number;
   metadataTtlDays: number;
+  liveMode: LiveMode;
 }
 
 export interface ChatApiRequest {
@@ -166,4 +187,5 @@ export interface ChatApiResponse {
   plan?: OutingPlan;
   spots?: PlaceRecord[];
   trace: ToolTraceEntry[];
+  grounding?: GroundingInfo;
 }

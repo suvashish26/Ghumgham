@@ -1,5 +1,6 @@
 import type { D1Database, Fetcher } from '@cloudflare/workers-types';
 import { Hono } from 'hono';
+import { cors } from 'hono/cors';
 import type {
   AppConfigStatus,
   ChatApiRequest,
@@ -13,6 +14,7 @@ import { runChatOrchestrator } from '../server/ai/orchestrator.js';
 import { DEFAULT_SYSTEM_PROMPTS } from '../server/ai/systemPrompts.js';
 import type { ApiKeysConfig } from '../server/db/storeTypes.js';
 import { KATHMANDU_NEIGHBORHOODS } from '../server/maps/kathmandu.js';
+import { setLiveServicesOverride } from '../server/maps/liveConfig.js';
 import { PlacesService } from '../server/maps/placesClient.js';
 import { D1GhumGhamStore } from './d1Store.js';
 
@@ -22,9 +24,16 @@ export interface WorkerEnv {
   GEMINI_API_KEY?: string;
   GOOGLE_MAPS_API_KEY?: string;
   GEMINI_MODEL?: string;
+  NOMINATIM_USER_AGENT?: string;
+  OSRM_BASE_URL?: string;
 }
 
 async function resolveKeys(env: WorkerEnv, store: D1GhumGhamStore): Promise<ApiKeysConfig> {
+  setLiveServicesOverride({
+    ...(env.NOMINATIM_USER_AGENT ? { nominatimUserAgent: env.NOMINATIM_USER_AGENT } : {}),
+    ...(env.OSRM_BASE_URL ? { osrmBaseUrl: env.OSRM_BASE_URL } : {}),
+    offline: false,
+  });
   const stored = await store.getStoredKeys();
   return {
     geminiApiKey: stored.geminiApiKey || env.GEMINI_API_KEY || '',
@@ -37,6 +46,11 @@ async function buildConfigStatus(
   keys: ApiKeysConfig,
   store: D1GhumGhamStore,
 ): Promise<AppConfigStatus> {
+  const liveMode: AppConfigStatus['liveMode'] = keys.googleMapsApiKey
+    ? 'places'
+    : keys.geminiApiKey
+      ? 'grounding'
+      : 'local';
   return {
     hasGeminiKey: Boolean(keys.geminiApiKey),
     hasGoogleMapsKey: Boolean(keys.googleMapsApiKey),
@@ -44,10 +58,20 @@ async function buildConfigStatus(
     placesCacheCount: await store.getPlacesCacheCount(),
     hoursTtlHours: 3,
     metadataTtlDays: 7,
+    liveMode,
   };
 }
 
 const app = new Hono<{ Bindings: WorkerEnv }>();
+
+app.use(
+  '/api/*',
+  cors({
+    origin: (origin) => origin || '*',
+    allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowHeaders: ['Content-Type'],
+  }),
+);
 
 app.get('/api/health', (c) => {
   return c.json({ ok: true, service: 'ghumgham-ktm-worker', time: Date.now() });
@@ -111,6 +135,7 @@ app.post('/api/chat', async (c) => {
       spots: result.spots,
       trace: result.trace,
       mode: result.mode,
+      grounding: result.grounding,
       createdAt: Date.now() + 1,
     };
     await store.saveChatMessage(assistantMsg);

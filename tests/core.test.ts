@@ -10,9 +10,47 @@ import {
 import {
   buildMultiStopRouteUrl,
   estimateCommuteLeg,
+  kathmanduNow,
   optimizeStopSequence,
 } from '../server/maps/kathmandu.js';
 import { SEED_KATHMANDU_PLACES } from '../server/maps/seedPlaces.js';
+import { estimateCommuteLegAsync, kathmanduTrafficMultiplier } from '../server/maps/osrm.js';
+
+process.env.GHUMGHAM_OFFLINE = '1';
+
+describe('Free OSRM routing helpers', () => {
+  it('applies Kathmandu traffic multipliers by time of day', () => {
+    assert.equal(kathmanduTrafficMultiplier(10, 0), 1.4);
+    assert.equal(kathmanduTrafficMultiplier(17, 0), 1.7);
+    assert.equal(kathmanduTrafficMultiplier(21, 0), 1.0);
+  });
+
+  it('falls back to haversine routing when offline', async () => {
+    const store = new GhumGhamStore(':memory:');
+    const from = SEED_KATHMANDU_PLACES[0];
+    const to = SEED_KATHMANDU_PLACES.find((p) => p.id !== from.id)!;
+    const leg = await estimateCommuteLegAsync(store, from, to, {
+      hour24: 17,
+      transportMode: 'car',
+    });
+    assert.equal(leg.provider, 'haversine');
+    assert.equal(leg.trafficMultiplier, 1.7);
+    assert.ok(leg.estimatedMinutes > 0);
+
+    const walkLeg = await estimateCommuteLegAsync(store, from, to, {
+      hour24: 17,
+      transportMode: 'walk',
+    });
+    assert.equal(walkLeg.trafficMultiplier, 1.0);
+    store.close();
+  });
+
+  it('reports Kathmandu local time regardless of server timezone', () => {
+    const now = kathmanduNow();
+    assert.ok(now.hour24 >= 0 && now.hour24 <= 23);
+    assert.ok(now.minute >= 0 && now.minute <= 59);
+  });
+});
 
 describe('GhumGham KTM cache TTL policy', () => {
   it('returns HIT within 3h, REFRESH_HOURS between 3h and 7d, LIVE_FETCH after 7d', () => {
